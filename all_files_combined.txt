@@ -1,0 +1,543 @@
+
+
+=== FILE: F:/Prog_pc/Prog/JAVA_minecraft/silence/src/main/java/ru/freekiss/silence/core/ProximityService.java ===
+
+
+package ru.freekiss.silence.core;
+
+import org.bukkit.Location;
+import org.bukkit.entity.Player;
+
+/**
+ * Сервис определения близости игроков.
+ * Оптимизирован:
+ * - сначала проверка мира
+ * - затем chunk (быстро)
+ * - затем distanceSquared (точно)
+ */
+public class ProximityService {
+
+    private final double radius;
+    private final double radiusSquared;
+    private final int chunkRadius;
+
+    public ProximityService(double radius) {
+        this.radius = radius;
+        this.radiusSquared = radius * radius;
+        this.chunkRadius = (int) Math.ceil(radius / 16.0); // радиус в чанках
+    }
+
+    public double getRadius() {
+        return radius;
+    }
+
+    public boolean inRange(Player a, Player b) {
+        if (a == null || b == null) return false;
+        if (a == b) return false;
+
+        // 1) мир
+        if (!a.getWorld().equals(b.getWorld())) return false;
+
+        Location la = a.getLocation();
+        Location lb = b.getLocation();
+
+        // 2) быстрый фильтр по чанкам (очень дешёвый)
+        int dxChunk = Math.abs(la.getChunk().getX() - lb.getChunk().getX());
+        int dzChunk = Math.abs(la.getChunk().getZ() - lb.getChunk().getZ());
+
+        if (dxChunk > chunkRadius || dzChunk > chunkRadius) return false;
+
+        // 3) точный расчёт расстояния (без sqrt)
+        double dx = la.getX() - lb.getX();
+        double dy = la.getY() - lb.getY(); // теперь 3D
+        double dz = la.getZ() - lb.getZ();
+
+        return (dx * dx + dy * dy + dz * dz) <= radiusSquared;
+    }
+}
+
+
+=== FILE NOT FOUND: F:/Prog_pc/Prog/JAVA_minecraft/silence/src/main/java/ru/freekiss/silence/core/VisibilityController.java ===
+
+
+
+
+=== FILE: F:/Prog_pc/Prog/JAVA_minecraft/silence/src/main/java/ru/freekiss/silence/listener/DeathListener.java ===
+
+
+package ru.freekiss.silence.listener;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextColor;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import ru.freekiss.silence.Silence;
+import ru.freekiss.silence.core.PlayerStateService;
+
+/**
+ * Локальные сообщения смерти
+ */
+public class DeathListener implements Listener {
+
+    private final Silence plugin;
+
+    public DeathListener(Silence plugin) {
+        this.plugin = plugin;
+    }
+
+    @EventHandler
+    public void onDeath(PlayerDeathEvent event) {
+        Player player = event.getEntity();
+        String template = plugin.getConfig().getString("death-message", "%player% умер");
+        String text = template.replace("%player%", player.getName());
+        Component message = Component.text(text, TextColor.color(0xFF5555));
+
+        PlayerStateService stateService = plugin.getPlayerStateService();
+        plugin.getServer().getOnlinePlayers().forEach(p -> {
+            if (stateService.canSee(p, player)) {
+                p.sendMessage(message);
+            }
+        });
+
+        event.setDeathMessage(null); // отключаем ванильное сообщение
+    }
+}
+
+
+=== FILE: F:/Prog_pc/Prog/JAVA_minecraft/silence/src/main/java/ru/freekiss/silence/listener/JoinQuitListener.java ===
+
+
+package ru.freekiss.silence.listener;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextColor;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import ru.freekiss.silence.Silence;
+import ru.freekiss.silence.core.PlayerStateService;
+
+/**
+ * Локальные сообщения join/quit
+ */
+public class JoinQuitListener implements Listener {
+
+    private final Silence plugin;
+
+    public JoinQuitListener(Silence plugin) {
+        this.plugin = plugin;
+    }
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        String msgTemplate = plugin.getConfig().getString("join-message", "%player% joined");
+        String msgText = msgTemplate.replace("%player%", player.getName());
+        Component message = Component.text(msgText, TextColor.color(0x55FF55));
+
+        PlayerStateService stateService = plugin.getPlayerStateService();
+        plugin.getServer().getOnlinePlayers().forEach(p -> {
+            if (stateService.canSee(p, player)) {
+                p.sendMessage(message);
+            }
+        });
+
+        event.setJoinMessage(null); // отключаем ванильное сообщение
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        String msgTemplate = plugin.getConfig().getString("quit-message", "%player% left");
+        String msgText = msgTemplate.replace("%player%", player.getName());
+        Component message = Component.text(msgText, TextColor.color(0xFF5555));
+
+        PlayerStateService stateService = plugin.getPlayerStateService();
+        plugin.getServer().getOnlinePlayers().forEach(p -> {
+            if (stateService.canSee(p, player)) {
+                p.sendMessage(message);
+            }
+        });
+
+        event.setQuitMessage(null); // отключаем ванильное сообщение
+    }
+}
+
+
+=== FILE: F:/Prog_pc/Prog/JAVA_minecraft/silence/src/main/java/ru/freekiss/silence/listener/LocalChatListener.java ===
+
+
+package ru.freekiss.silence;
+
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
+
+import java.util.List;
+
+public class LocalChatListener implements Listener {
+
+    private final double RADIUS = 10; // радиус слышимости
+
+    @EventHandler
+    public void onLocalChat(AsyncPlayerChatEvent event) {
+        Player sender = event.getPlayer();
+        Location loc = sender.getLocation();
+
+        List<Player> nearby = sender.getWorld().getPlayers().stream()
+                .filter(p -> !p.equals(sender) && p.getLocation().distanceSquared(loc) <= RADIUS * RADIUS)
+                .toList();
+
+        if (nearby.isEmpty()) {
+            event.setCancelled(true);
+            sender.sendMessage("§cВас никто не услышал");
+        } else {
+            event.getRecipients().clear();
+            event.getRecipients().addAll(nearby);
+        }
+    }
+}
+
+
+=== FILE: F:/Prog_pc/Prog/JAVA_minecraft/silence/src/main/java/ru/freekiss/silence/listener/PrivateMessageListener.java ===
+
+
+package ru.freekiss.silence.listener;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextColor;
+import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import ru.freekiss.silence.Silence;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Локальный /msg с сохранением ванильного поведения
+ * TAB-комплит реализуется отдельным классом
+ */
+public class PrivateMessageListener implements Listener {
+
+    private final Silence plugin;
+    private final Pattern msgPattern = Pattern.compile("^/msg\\s+(\\S+)\\s+(.+)$", Pattern.CASE_INSENSITIVE);
+
+    public PrivateMessageListener(Silence plugin) {
+        this.plugin = plugin;
+    }
+
+    @EventHandler
+    public void onPlayerMsg(PlayerCommandPreprocessEvent event) {
+        String message = event.getMessage();
+        Matcher matcher = msgPattern.matcher(message);
+
+        if (!matcher.matches()) return;
+
+        Player sender = event.getPlayer();
+        String targetName = matcher.group(1);
+        String msgText = matcher.group(2);
+
+        Player target = Bukkit.getPlayerExact(targetName);
+        if (target == null) {
+            sender.sendMessage(Component.text("Игрок не найден.", TextColor.color(0xFF5555)));
+            event.setCancelled(true);
+            return;
+        }
+
+        // Отправляем сообщение
+        Component formatted = Component.text("[PM] ")
+                .append(Component.text(sender.getName() + ": ", TextColor.color(0xAAAAAA)))
+                .append(Component.text(msgText, TextColor.color(0xDDDDDD)));
+
+        sender.sendMessage(formatted); // для отправителя
+        target.sendMessage(formatted); // для получателя
+
+        event.setCancelled(true); // отменяем ванильное выполнение
+    }
+}
+
+=== FILE: F:/Prog_pc/Prog/JAVA_minecraft/silence/src/main/java/ru/freekiss/silence/tabcomplete/PrivateMessageTabCompleter.java ===
+
+
+package ru.freekiss.silence.tabcomplete;
+
+import org.bukkit.Bukkit;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Player;
+import ru.freekiss.silence.Silence;
+import ru.freekiss.silence.core.BukkitVisibility;
+
+import java.util.List;
+import java.util.stream.Collectors;
+
+/**
+ * TAB-комплит для /msg с фильтром по локальному радиусу.
+ * Использует видимость из BukkitVisibility.
+ */
+public class PrivateMessageTabCompleter implements TabCompleter {
+
+    private final Silence plugin;
+
+    public PrivateMessageTabCompleter(Silence plugin) {
+        this.plugin = plugin;
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (!(sender instanceof Player player)) return null;
+        if (!command.getName().equalsIgnoreCase("msg")) return null;
+        if (args.length != 1) return null;
+
+        String start = args[0].toLowerCase();
+
+        boolean filterByRadius = plugin.getConfig().getBoolean("tab-filter-radius", true);
+        String adminPerm = plugin.getConfig().getString("admin-permission", "silence.admin");
+        boolean isAdmin = player.hasPermission(adminPerm);
+
+        BukkitVisibility visibility = plugin.getBukkitVisibility();
+
+        return Bukkit.getOnlinePlayers().stream()
+                .filter(p -> !p.equals(player))
+                .filter(p -> isAdmin || !filterByRadius || visibility.getVisiblePlayers(player).contains(p))
+                .map(Player::getName)
+                .filter(name -> name.toLowerCase().startsWith(start))
+                .sorted()
+                .collect(Collectors.toList());
+    }
+}
+
+
+=== FILE: F:/Prog_pc/Prog/JAVA_minecraft/silence/src/main/java/ru/freekiss/silence/Silence.java ===
+
+
+package ru.freekiss.silence;
+
+import org.bukkit.event.Listener;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.java.JavaPlugin;
+import ru.freekiss.silence.listener.DeathListener;
+import ru.freekiss.silence.listener.JoinQuitListener;
+import ru.freekiss.silence.listener.LocalChatListener;
+import ru.freekiss.silence.tabcomplete.PrivateMessageTabCompleter;
+import ru.freekiss.silence.core.BukkitVisibility;
+import ru.freekiss.silence.core.ProximityService;
+import ru.freekiss.silence.core.PlayerStateService;
+import ru.freekiss.silence.packet.TabPacketInterceptor;
+
+public final class Silence extends JavaPlugin {
+
+    private ProximityService proximityService;
+    private PlayerStateService stateService;
+    private BukkitVisibility bukkitVisibility;
+    private TabPacketInterceptor tabInterceptor;
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+
+        int radius = getConfig().getInt("local-radius", 100);
+        long refreshTicks = getConfig().getLong("tab-refresh-ticks", 20L);
+        String adminPerm = getConfig().getString("admin-permission", "silence.admin");
+
+        this.proximityService = new ProximityService(radius);
+        this.stateService = new PlayerStateService(proximityService, adminPerm);
+        this.bukkitVisibility = new BukkitVisibility(this, stateService, refreshTicks);
+        this.bukkitVisibility.start();
+
+        // Регистрируем слушатели
+        getServer().getPluginManager().registerEvents(new LocalChatListener(), this);
+        getServer().getPluginManager().registerEvents(new JoinQuitListener(this), this);
+        getServer().getPluginManager().registerEvents(new DeathListener(this), this);
+
+        new TabPacketInterceptor(this).addPacketListener();
+
+        // Обработчик PlayerQuit для видимости
+        getServer().getPluginManager().registerEvents(new Listener() {
+            @EventHandler
+            public void onQuit(PlayerQuitEvent event) {
+                bukkitVisibility.removePlayer(event.getPlayer());
+            }
+        }, this);
+
+        // TAB interceptor
+        this.tabInterceptor = new TabPacketInterceptor(this, stateService);
+        tabInterceptor.register();
+
+        // TAB-комплит для /msg
+        if (getCommand("msg") != null) {
+            getCommand("msg").setTabCompleter(new PrivateMessageTabCompleter(this));
+        }
+
+        getLogger().info("Silence 2.0 enabled. Radius: " + radius + ", refreshTicks: " + refreshTicks);
+    }
+
+    @Override
+    public void onDisable() {
+        if (bukkitVisibility != null) bukkitVisibility.stop();
+        getLogger().info("Silence 2.0 disabled.");
+    }
+
+    public ProximityService getProximityService() {
+        return proximityService;
+    }
+
+    public PlayerStateService getPlayerStateService() {
+        return stateService;
+    }
+
+    public BukkitVisibility getBukkitVisibility() {
+        return bukkitVisibility;
+    }
+}
+
+
+=== FILE: F:/Prog_pc/Prog/JAVA_minecraft/silence/src/main/resources/plugin.yml ===
+
+
+name: silence
+version: '2.0'
+main: ru.freekiss.silence.Silence
+api-version: '1.21'
+authors: [freek_iss]
+description: Удовлетворяет базовую потребность человечества в тишине.
+
+# ProtocolLib обязателен для TAB-комплита
+depend: [ProtocolLib]
+
+commands:
+  msg:
+    description: Отправка приватного сообщения игроку
+    usage: /msg <игрок> <сообщение>
+    aliases: [m, tell, w]
+
+=== FILE: F:/Prog_pc/Prog/JAVA_minecraft/silence/src/main/resources/config.yml ===
+
+
+# Радиус локального чата
+local-radius: 100
+
+# Сообщения о входе/выходе (для тех кто дальше local-radius блоков)
+# можно легко поменять например на:
+# "сущность присоединилась"
+# "сущность покинула нас"
+join-message: "%player% присоединился"
+quit-message: "%player% покинул нас"
+
+# Сообщения о смерти игрока.
+# Шаблон сообщения, где %player% заменяется на имя игрока.
+# "%player% умер" - используется по умолчанию.
+death-message: "%player% умер"
+
+# Тики для обновления видимости (TAB и show/hide)
+# Они определяют как часто будет выполняться поиск в радиусе 100
+# Чем больше значение - тем лучше оптимизация, но хуже игровой опыт
+# Рекомендуемые значения от 10 до 100
+tab-refresh-ticks: 20
+# 20 тиков = 1 секунда - это значение по умолчанию.
+
+# TAB-комплит для /msg:
+# Если true — в списке предложений только игроки в радиусе local-radius
+# Если false — показываются все онлайн-игроки
+tab-filter-radius: true
+
+# разрешение для админов видеть всех
+# /lp user <ник_игрока> permission set silence.admin true
+admin-permission: "silence.admin"
+
+=== FILE: F:/Prog_pc/Prog/JAVA_minecraft/silence/pom.xml ===
+
+
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>ru.freekiss.silence</groupId>
+    <artifactId>silence</artifactId>
+    <version>2.0</version>
+    <packaging>jar</packaging>
+
+    <name>silence</name>
+
+    <properties>
+        <java.version>21</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <build>
+        <defaultGoal>clean package</defaultGoal>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    <source>${java.version}</source>
+                    <target>${java.version}</target>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.3</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+            </resource>
+        </resources>
+    </build>
+
+    <repositories>
+        <repository>
+            <id>papermc-repo</id>
+            <url>https://repo.papermc.io/repository/maven-public/</url>
+        </repository>
+        <repository>
+            <id>protocol-lib-repo</id>
+            <url>https://repo.dmulloy2.net/repository/public/</url>
+        </repository>
+    </repositories>
+
+    <dependencies>
+        <!-- Paper API -->
+        <dependency>
+            <groupId>io.papermc.paper</groupId>
+            <artifactId>paper-api</artifactId>
+            <version>1.21.10-R0.1-SNAPSHOT</version>
+            <scope>provided</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>com.comphenix.protocol</groupId>
+            <artifactId>ProtocolLib</artifactId>
+            <version>5.3.0</version>
+            <scope>provided</scope>
+        </dependency>
+
+    </dependencies>
+</project>

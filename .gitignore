@@ -1,0 +1,15 @@
+# Maven
+target/
+*.jar
+
+# IDE
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+
+# Logs and temp
+*.log
+*.tmp
+.DS_Store

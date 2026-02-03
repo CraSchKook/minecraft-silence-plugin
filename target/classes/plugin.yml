@@ -1,0 +1,27 @@
+name: silence
+version: '2.0'
+main: ru.freekiss.silence.Silence
+api-version: '1.21'
+authors: [freek_iss]
+description: Удовлетворяет базовую потребность человечества в тишине.
+
+# ProtocolLib не обязателен для TAB-комплита
+# убрано из pom.xml:
+# depend: [ProtocolLib]
+# <repository>
+#<id>protocol-lib-repo</id>
+#<url>https://repo.dmulloy2.net/repository/public/</url>
+#</repository>
+#
+#<dependency>
+#<groupId>com.comphenix.protocol</groupId>
+#<artifactId>ProtocolLib</artifactId>
+#<version>5.3.0</version>
+#<scope>provided</scope>
+#</dependency>
+#
+commands:
+  msg:
+    description: Отправка приватного сообщения игроку
+    usage: /msg <игрок> <сообщение>
+    aliases: [m, tell, w]

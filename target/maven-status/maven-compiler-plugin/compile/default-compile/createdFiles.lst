@@ -1,0 +1,10 @@
+ru\freekiss\silence\core\BukkitVisibility.class
+ru\freekiss\silence\listener\DeathListener.class
+ru\freekiss\silence\tabcomplete\PrivateMessageTabCompleter.class
+ru\freekiss\silence\Silence$1.class
+ru\freekiss\silence\listener\PrivateMessageListener.class
+ru\freekiss\silence\Silence.class
+ru\freekiss\silence\core\ProximityService.class
+ru\freekiss\silence\core\PlayerStateService.class
+ru\freekiss\silence\listener\JoinQuitListener.class
+ru\freekiss\silence\listener\LocalChatListener.class
